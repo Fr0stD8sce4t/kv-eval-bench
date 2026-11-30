@@ -1,9 +1,9 @@
 {
   "suite": "capbench",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "schema": 3,
   "seed": 2026,
-  "built_at": "2026-11-28",
+  "built_at": "2026-11-30",
   "tasks": {
     "ifeval": {
       "task": "ifeval",
@@ -173,6 +173,32 @@
       "size_mb": 4.59,
       "sha256_16": "397579c4231f4a80",
       "build_seconds": 1.4
+    },
+    "multi_turn": {
+      "task": "multi_turn",
+      "dimension": "多轮对话",
+      "display": "Multi-turn (self-built)",
+      "shape": "chat",
+      "source": "自建（三族：记忆保持 / 指令持续 / 信息更新）",
+      "license": "MIT（生成逻辑）",
+      "n": 40,
+      "metric": "accuracy，逐轮约束全满足才算对；另看逐轮缓存命中",
+      "judge": "local",
+      "official_decode": {
+        "temperature": 0.0,
+        "max_tokens": 512
+      },
+      "policy": "自建三族：retention/persistence/revision，共 40 段对话",
+      "per_family": {
+        "retention": 18,
+        "revision": 10,
+        "persistence": 12
+      },
+      "note": "判分全为规则（数字/结尾/大小写/包含），不依赖 judge 模型",
+      "file": "multi_turn.jsonl",
+      "size_mb": 0.03,
+      "sha256_16": "a7a4847adfd40fb6",
+      "build_seconds": 0.0
     }
   },
   "mmlu_exemplars": {

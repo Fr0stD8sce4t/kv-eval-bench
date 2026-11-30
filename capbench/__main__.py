@@ -41,6 +41,7 @@ GROUP_KEYS = {
     "ifeval": (),
     "mmlu_pro": ("category",),
     "longbench_v2": ("difficulty", "length"),
+    "multi_turn": ("family", "n_turns"),
 }
 
 EXTERNAL_CMDS = {
@@ -482,6 +483,31 @@ def cmd_report(args):
         mins = min(len(v) for per in cells.values() for v in per.values())
         print(f"  衰减判据：相邻长度档的掉幅是否显著大于基线；"
               f"单格仅 {mins} 题，别拿 0%/100% 当结论。")
+
+    mtr = [r for r in by_task.get("multi_turn", []) if "error" not in r
+           and r.get("scored")]
+    if mtr:
+        print()
+        print("[multi_turn] 按族，以及逐轮的会话内缓存命中")
+        fam: dict = {}
+        for r in mtr:
+            fam.setdefault((r.get("meta") or {}).get("family", "-"), []).append(
+                bool(r["correct"]))
+        for f, xs in sorted(fam.items()):
+            print(f"  {f:<12}{len(xs):>4} 段   {sum(xs) / len(xs) * 100:>5.0f}%")
+        by_turn: dict = {}
+        for r in mtr:
+            for d in r.get("turns_detail") or []:
+                by_turn.setdefault(d["turn"], []).append(d)
+        if by_turn:
+            print(f"  {'轮次':>4}{'缓存命中':>10}{'prompt_tokens':>16}")
+            for t in sorted(by_turn):
+                ds = by_turn[t]
+                hit = sum(1 for d in ds if d["cached"]) / len(ds) * 100
+                pt = sum(d["prompt_tokens"] for d in ds) / len(ds)
+                print(f"  {t:>4}{hit:>9.0f}%{pt:>16.0f}")
+            print("  第 0 轮命中率应为 0；之后逐轮上升说明会话内前缀复用生效，"
+                  "一直为 0 说明缓存没起作用。")
 
     if args.detail:
         for s in summaries:

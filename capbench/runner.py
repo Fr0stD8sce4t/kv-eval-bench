@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Callable
 
 from .client import Client, Model
-from .scoring import score
+from .scoring import score, score_multiturn
 from .stats import mean, se_pp
 from .tasks import TASKS
 
@@ -67,6 +67,57 @@ def effective_decode(model: Model, task: str) -> dict:
     return {"temperature": float(temp), "top_p": float(top_p), "max_tokens": int(mt)}
 
 
+def run_turns(client: Client, row: dict, dec: dict) -> dict:
+    """按轮执行一段多轮对话，返回单条记录需要更新的字段。
+
+    每轮都把「此前全部消息 + 本轮用户消息」发出去，助手回复追加进历史。
+    逐轮记录 cached_tokens —— 多轮是"前缀一轮比一轮长"，这是观察会话内
+    前缀复用是否生效的唯一途径。
+    """
+    msgs: list[dict] = []
+    replies: list[str | None] = []
+    detail: list[dict] = []
+    truncated = 0
+    total_chars = 0
+    for i, user in enumerate(row["turns"]):
+        msgs.append({"role": "user", "content": user})
+        total_chars += len(user)
+        resp = client.complete(msgs, dec["max_tokens"], dec["temperature"], dec["top_p"])
+        text = resp.get("text") or ""
+        msgs.append({"role": "assistant", "content": text})
+        replies.append(text)
+        total_chars += len(text)
+        if resp.get("finish_reason") == "length":
+            truncated += 1
+        usage = resp.get("usage") or {}
+        detail.append({
+            "turn": i,
+            "cached": (usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0),
+            "prompt_tokens": usage.get("prompt_tokens", 0),
+            "chars": len(text),
+            "latency_ms": round(resp.get("latency_ms", 0.0), 1),
+            "finish": resp.get("finish_reason"),
+        })
+
+    s = score_multiturn(row, replies)
+    last_usage = {}
+    return {
+        "prompt_chars": total_chars,
+        "correct": None if s.get("correct") is None else bool(s["correct"]),
+        "scored": s.get("correct") is not None,
+        "chosen": s.get("chosen"), "parse": s.get("parse"),
+        "official": s.get("official"),
+        "check_detail": s.get("check_detail"),
+        "output_text": (replies[-1] or "")[:4000],
+        "finish_reason": detail[-1]["finish"] if detail else None,
+        "usage": last_usage,
+        "cached_tokens": detail[-1]["cached"] if detail else 0,
+        "latency_ms": round(sum(d["latency_ms"] for d in detail), 1),
+        "turns_detail": detail,
+        "n_truncated": truncated,
+    }
+
+
 def generate(model: Model, task: str, rows: list[dict],
              render: Callable[[dict], tuple[str, str]],
              concurrency: int = 16, limit: int | None = None,
@@ -84,33 +135,41 @@ def generate(model: Model, task: str, rows: list[dict],
         _, row = pair
         tpl_name = ""
         try:
-            prompt, tpl_name = render(row)
             rec = {"task": task, "item_id": row["id"], "model": model.name,
-                   "revision": model.revision, "template": tpl_name,
+                   "revision": model.revision, "template": "",
                    "answer": row.get("answer"), "meta": row.get("meta") or {},
                    "decode": dec}
-            if over_context(row, model, dec["max_tokens"]):
-                rec.update({"skipped": "over_context", "correct": None, "scored": False,
-                            "output_text": "", "latency_ms": 0.0, "finish_reason": "skipped"})
+            if row.get("turns"):
+                # 多轮：每轮都发"此前全部历史 + 本轮"，逐轮记录缓存命中
+                rec["template"] = "chat"
+                rec.update(run_turns(client, row, dec))
             else:
-                resp = client.complete([{"role": "user", "content": prompt}],
-                                       dec["max_tokens"], dec["temperature"], dec["top_p"])
-                s = score(row, resp)
-                usage = resp.get("usage") or {}
-                rec.update({
-                    "prompt_chars": len(prompt),
-                    "correct": None if s.get("correct") is None else bool(s["correct"]),
-                    "scored": s.get("correct") is not None,
-                    "chosen": s.get("chosen"), "parse": s.get("parse"),
-                    "official": s.get("official"),
-                    "margin": s.get("margin"),
-                    "output_text": (resp.get("text") or "")[:4000],
-                    "reasoning_text": (resp.get("reasoning") or "")[:2000],
-                    "finish_reason": resp.get("finish_reason"),
-                    "usage": usage,
-                    "cached_tokens": (usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0),
-                    "latency_ms": round(resp.get("latency_ms", 0.0), 1),
-                })
+                prompt, tpl_name = render(row)
+                rec["template"] = tpl_name
+                if over_context(row, model, dec["max_tokens"]):
+                    rec.update({"skipped": "over_context", "correct": None, "scored": False,
+                                "output_text": "", "latency_ms": 0.0,
+                                "finish_reason": "skipped"})
+                else:
+                    resp = client.complete([{"role": "user", "content": prompt}],
+                                           dec["max_tokens"], dec["temperature"], dec["top_p"])
+                    s = score(row, resp)
+                    usage = resp.get("usage") or {}
+                    rec.update({
+                        "prompt_chars": len(prompt),
+                        "correct": None if s.get("correct") is None else bool(s["correct"]),
+                        "scored": s.get("correct") is not None,
+                        "chosen": s.get("chosen"), "parse": s.get("parse"),
+                        "official": s.get("official"),
+                        "margin": s.get("margin"),
+                        "output_text": (resp.get("text") or "")[:4000],
+                        "reasoning_text": (resp.get("reasoning") or "")[:2000],
+                        "finish_reason": resp.get("finish_reason"),
+                        "usage": usage,
+                        "cached_tokens": (usage.get("prompt_tokens_details")
+                                          or {}).get("cached_tokens", 0),
+                        "latency_ms": round(resp.get("latency_ms", 0.0), 1),
+                    })
         except Exception as e:
             rec = {"task": task, "item_id": row.get("id"), "model": model.name,
                    "revision": model.revision, "template": tpl_name,
@@ -145,7 +204,8 @@ def summarize(task: str, model: Model, recs: list[dict]) -> dict:
         "accuracy": round(acc * 100, 2) if acc is not None else None,
         "se_pp": round(se_pp(acc, len(scored)), 2) if acc is not None else None,
         "margin_mean": round(mean(margins), 4) if margins else None,
-        "n_truncated": sum(1 for r in ok if r.get("finish_reason") == "length"),
+        "n_truncated": sum(1 for r in ok
+                           if r.get("finish_reason") == "length" or r.get("n_truncated")),
         "n_unparsed": sum(1 for r in scored if r.get("chosen") in ("?", None)),
         "official_parse_rate": (round(official_hits / len(scored) * 100, 2)
                                 if scored else None),

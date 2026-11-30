@@ -10,8 +10,9 @@
 | `mmlu_pro` | 知识 | 500 | accuracy（5-shot CoT） | 本地 |
 | `longbench_v2` | 长上下文 | 200 | accuracy（0-shot） | 本地 |
 | `ruler` | 长上下文检索 | 24 | accuracy，按长度 × 位置看衰减 | 本地（自建） |
+| `multi_turn` | 多轮对话 | 40 段 | 逐轮约束全满足；另看逐轮缓存命中 | 本地（自建） |
 
-合计 1,265 题。另有一条**不属于准确率**的检查：
+合计 1,305 题（含 40 段多轮对话）。另有一条**不属于准确率**的检查：
 
 | `consistency` | 无损性 | 自选 40 | **逐 token 100% 相同** | 本地对照 |
 
@@ -166,15 +167,17 @@ capbench/
 │   ├─ ifeval.py             IFEval 封装：调 lm_eval、解析结果、并进报表
 │   ├─ ruler.py              RULER 式 NIAH 生成（长度 × 位置可控）
 │   ├─ consistency.py        逐 token 对照：冷/热、双端点
+│   ├─ multiturn.py          多轮对话生成（记忆保持 / 指令持续 / 信息更新）
 │   └─ __main__.py           CLI：list / build / check / eval / ifeval / report / compare
 ├─ splits/                   固定划分（进版本库）：id 列表 + sha256 + 5-shot 示例
 ├─ docs/能力与测试集映射.md   能力 → 测试集 → 判据（先看这个）
-├─ docs/tasks/               四张数据卡（官方口径、抽样、偏差）
+├─ docs/tasks/               五张数据卡（官方口径、抽样、偏差）
 ├─ tests/test_scoring.py     判分回归测试
 ├─ tests/test_sampling.py    抽样回归测试（均匀性 / 确定性）
 ├─ tests/test_ifeval.py      IFEval 封装测试（命令拼装 / 结果解析）
 ├─ tests/test_ruler.py       RULER 题结构（针位置 / 覆盖 / 判分）
 ├─ tests/test_consistency.py 逐 token 比对与汇总
+├─ tests/test_multiturn.py   多轮：规则判定 / 历史携带
 ├─ data/                     （不进版本库）构建产物
 └─ results/                  聚合结果 + leaderboard.csv
 ```
@@ -238,6 +241,7 @@ seed 新建，`randrange` 退化成 `floor(u·n)`，只覆盖每格前 `per_cell
 
 | 版本 | 变更 |
 |---|---|
+| 2.5.0 | 新增 `multi_turn`：40 段对话，三族（记忆保持 / 指令持续 / 信息更新），逐轮记录 `cached_tokens`；`report` 打印按族的准确率与逐轮缓存命中 |
 | 2.4.0 | 新增 `ruler`（RULER 式 NIAH，长度 × 位置可控）与 `consistency`（逐 token 无损性对照）；新增 `docs/能力与测试集映射.md`；修 Windows GBK 控制台下 `⚠` 导致整批中断、`report` 里变量遮蔽 |
 | 2.3.0 | 移除 `gpqa_diamond`：无官方判分器、数据 gated、SE 最大（3.6pp）。题目 1439 → 1241，`splits/`、`data/`、模板与数据卡同步删除；自由作答判分路径一并移除 |
 | 2.2.2 | IFEval 输出上限只信本轮记录（`--from-results` 不再拿当前配置的 `max_tokens` 顶替）；四项指标缺一项即拒绝合并 |

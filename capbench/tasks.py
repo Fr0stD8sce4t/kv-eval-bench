@@ -222,6 +222,16 @@ _reg(name="mmlu_pro", dimension="知识", display="MMLU-Pro",
      note="官方为 5-shot CoT，示例取自 validation 集，每类 5 条",
      build=build_mmlu_pro, doc="docs/tasks/mmlu-pro.md")
 
+_reg(name="multi_turn", dimension="多轮对话", display="Multi-turn (self-built)",
+     source="自建（三族：记忆保持 / 指令持续 / 信息更新）", source_url="",
+     license="MIT（生成逻辑）", kind="multiturn", shape="chat",
+     metric="accuracy，逐轮约束全满足才算对；另看逐轮缓存命中",
+     judge="local",
+     decode={"temperature": 0.0, "max_tokens": 512},
+     note="每轮都把历史重发，逐轮 cached_tokens 反映会话内前缀复用",
+     build=lambda seed, **kw: __import__("capbench.multiturn", fromlist=["build_multi_turn"]).build_multi_turn(seed, **kw),
+     doc="docs/tasks/multi-turn.md")
+
 _reg(name="ruler", dimension="长上下文检索", display="RULER-style NIAH",
      source="自建（干草堆取自 LongBench v2 文档）", source_url="https://github.com/NVIDIA/RULER",
      license="MIT（生成逻辑）", kind="numeric", shape="ruler",
@@ -253,4 +263,4 @@ def build_one(name: str, seed: int, **params) -> tuple[list[dict], dict]:
 
 
 # 固定顺序，CLI 与 pred.py 共用
-ORDER = ["ifeval", "mmlu_pro", "longbench_v2", "ruler"]
+ORDER = ["ifeval", "mmlu_pro", "longbench_v2", "ruler", "multi_turn"]

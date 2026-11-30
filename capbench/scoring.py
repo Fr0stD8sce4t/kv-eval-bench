@@ -129,6 +129,43 @@ def score_numeric(resp: dict, answer: str) -> dict:
             "official": True}
 
 
+def check_spec(spec: dict, text: str) -> bool:
+    """多轮对话的单条约束判定。全部规则化，不引入 judge 模型。"""
+    t = spec.get("type")
+    if t == "number":
+        return extract_number(text) == str(spec.get("value"))
+    if t == "endswith":
+        return text.strip().endswith(str(spec.get("value")))
+    if t == "contains":
+        return str(spec.get("value")) in text
+    if t == "no_upper":
+        return not re.search(r"[A-Z]", text)
+    if t == "all":
+        return all(check_spec(x, text) for x in spec.get("items") or [])
+    raise ValueError(f"未知的检查类型 {t}")
+
+
+def score_multiturn(row: dict, replies: list[str | None]) -> dict:
+    """逐轮检查；任何一条约束不满足即整段算错（对应 prompt-level strict）。
+
+    `replies` 与 `row["turns"]` 对齐，缺失（请求失败）的轮次记为 None。
+    """
+    checks = row.get("checks") or {}
+    detail = {}
+    ok = True
+    for idx_s, spec in checks.items():
+        i = int(idx_s)
+        text = replies[i] if i < len(replies) else None
+        passed = bool(text is not None and check_spec(spec, text))
+        detail[idx_s] = passed
+        ok = ok and passed
+    if not checks:
+        return {"correct": None, "chosen": None, "parse": "no_check",
+                "official": False, "check_detail": detail}
+    return {"correct": ok, "chosen": (replies[-1] or "")[:120] if replies else None,
+            "parse": "multi_turn", "official": True, "check_detail": detail}
+
+
 def score(row: dict, resp: dict) -> dict:
     """按任务分派，返回 {correct, chosen, parse, official, margin?}。"""
     task = row.get("task", "")

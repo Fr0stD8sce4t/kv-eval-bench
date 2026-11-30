@@ -40,6 +40,10 @@ def fmt_mmlu_options(options: Iterable[str]) -> str:
 def template_name(shape: str, variant: str) -> str:
     if shape == "mmlu":
         return "mmlu_pro_5shot" if variant not in ("0shot", "zs") else "mmlu_pro_0shot"
+    if shape == "chat":
+        # 多轮由 messages 历史驱动，没有单轮模板
+        return "", "chat"
+
     if shape == "ruler":
         name = "ruler_0shot.txt"
         return _sub(_read(name, directory), context=row.get("context") or "",
@@ -83,6 +87,10 @@ def render(row: dict, shape: str, variant: str = "0shot",
         parts.append(_sub(q_tpl, question=question,
                           options=fmt_mmlu_options(options)))
         return "\n\n".join(parts).strip() + "\n", f"mmlu_pro_{n_shot}shot"
+
+    if shape == "chat":
+        # 多轮由 messages 历史驱动，没有单轮模板
+        return "", "chat"
 
     if shape == "ruler":
         name = "ruler_0shot.txt"
