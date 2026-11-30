@@ -311,7 +311,7 @@ seed 新建，`randrange` 退化成 `floor(u·n)`，只覆盖每格前 `per_cell
 @misc{capbench2026,
   title={CapBench: A Regression Benchmark for Inference-Side Optimizations},
   year={2026},
-  note={\url{https://github.com/IIC-SIG-MLsys/capbench}}
+  note={\url{https://github.com/IIC-SIG-MLsys/kv-eval-bench}}
 }
 ```
 
