@@ -136,9 +136,32 @@ def reservoir_by_cell(stream, per_cell: int, seed: int):
     return cells, dict(seen)
 
 
-def build_longbench_v2(seed: int, per_cell: int = 14, limit: int = 200,
+def _quota_round_robin(sizes: dict, limit: int) -> dict:
+    """把 limit 轮转分配到各格子，受每格可用量约束。
+
+    直接对候选池做均匀子采样会按池子大小分摊名额：大格子被砍得多、
+    只有 4 道题的小格子却全保留，结果 17 个格子的题量从 13 掉到 1。
+    轮转分配保证各格子最多差 1 题（在容量允许时），报告里的分组才可比。
+    """
+    quota = {k: 0 for k in sizes}
+    left = min(limit, sum(sizes.values()))
+    while left > 0:
+        progressed = False
+        for k in sizes:
+            if left <= 0:
+                break
+            if quota[k] < sizes[k]:
+                quota[k] += 1
+                left -= 1
+                progressed = True
+        if not progressed:
+            break
+    return quota
+
+
+def build_longbench_v2(seed: int, per_cell: int = 14, limit: int = 150,
                        **_) -> tuple[list[dict], dict]:
-    """按 domain × length 分层，每格用蓄水池随机抽 per_cell 题（单遍流式）。"""
+    """按 domain × length 分层，每格蓄水池抽 per_cell 题，再按轮转配额收到 limit。"""
     def stream():
         for r in _hf("zai-org/LongBench-v2", "train"):
             opts = [r.get("choice_A"), r.get("choice_B"), r.get("choice_C"),
@@ -160,19 +183,30 @@ def build_longbench_v2(seed: int, per_cell: int = 14, limit: int = 200,
             }
 
     cells, seen = reservoir_by_cell(stream(), per_cell, seed)
+    cells = {k: v for k, v in sorted(cells.items())}
+    quota = _quota_round_robin({k: len(v) for k, v in cells.items()}, limit)
 
-    rows = [x for k in sorted(cells) for x in cells[k]]
-    rng = random.Random(seed)
-    if len(rows) > limit:
-        rows = [rows[i] for i in sorted(rng.sample(range(len(rows)), limit))]
+    rng = random.Random(f"{seed}:quota")
+    rows: list[dict] = []
+    for k, items in cells.items():
+        take = quota[k]
+        if take >= len(items):
+            rows += items
+        else:
+            rows += [items[i] for i in sorted(rng.sample(range(len(items)), take))]
     rows.sort(key=lambda x: x["id"])
 
     dist = defaultdict(int)
     for r in rows:
         dist[r["meta"]["length"]] += 1
-    return rows, {"policy": f"按 domain × length 分层，每格蓄水池均匀随机 {per_cell}，总量上限 {limit}",
+    per_cell_final = defaultdict(int)
+    for r in rows:
+        per_cell_final[(r["meta"]["domain"], r["meta"]["length"])] += 1
+    return rows, {"policy": (f"按 domain × length 分层，每格蓄水池均匀随机 {per_cell}，"
+                             f"轮转配额收到 {limit} 题"),
                   "by_length": dict(sorted(dist.items())),
-                  "by_cell": {f"{k[0]} | {k[1]}": len(v) for k, v in sorted(cells.items())},
+                  "by_cell": {f"{k[0]} | {k[1]}": n
+                              for k, n in sorted(per_cell_final.items())},
                   "source_total": sum(seen.values())}
 
 

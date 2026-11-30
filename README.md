@@ -8,11 +8,11 @@
 |---|---|---:|---|---|
 | `ifeval` | 指令遵循 | 541 | prompt-level / instruction-level strict accuracy | 外部（官方校验器） |
 | `mmlu_pro` | 知识 | 500 | accuracy（5-shot CoT） | 本地 |
-| `longbench_v2` | 长上下文 | 200 | accuracy（0-shot） | 本地 |
+| `longbench_v2` | 长上下文 | 150 | accuracy（0-shot） | 本地 |
 | `ruler` | 长上下文检索 | 24 | accuracy，按长度 × 位置看衰减 | 本地（自建） |
 | `multi_turn` | 多轮对话 | 42 段 | 逐轮约束全满足；含 2k/8k/32k 历史 | 本地（自建） |
 
-合计 1,307 题（含 42 段多轮对话）。另有一条**不属于准确率**的检查：
+合计 1,257 题（含 42 段多轮对话）。另有一条**不属于准确率**的检查：
 
 | `consistency` | 无损性 | 自选 40 | **逐 token 100% 相同** | 本地对照 |
 
@@ -47,7 +47,7 @@ export HF_ENDPOINT=https://hf-mirror.com     # 国内网络
 pip install datasets
 
 python -m capbench list                      # 看五项题数
-python -m capbench build --tasks all         # 下载并抽样（约 220 MB）
+python -m capbench build --tasks all         # 下载并抽样（约 180 MB）
 ```
 
 `build` 会写出 `data/*.jsonl`（题）与 `splits/*.json`（固定划分 + sha256），
@@ -289,6 +289,7 @@ seed 新建，`randrange` 退化成 `floor(u·n)`，只覆盖每格前 `per_cell
 
 | 版本 | 变更 |
 |---|---|
+| 2.6.1 | LongBench v2 收到 150 题：改为轮转配额（原来对候选池均匀子采样，17 个格子题量从 13 掉到 1）；`build --limit` 只影响 mmlu，LongBench 用独立的 `--lb-limit` |
 | 2.6.0 | 多轮重做：加 2k/8k/32k 长度阶梯（填充轮用户侧给正文、助手只回 OK）；persistence 拆 easy/hard 并分报获取率与保持率；补多轮超窗预检与运行时溢出识别（记 skipped 不记 error）；`cached_tokens` 区分「字段缺失」与「命中 0」；`maxlen` 改为记录生成时的实际值 |
 | 2.5.1 | 修判分稳定性三处：5-shot 示例缺失时改为报错（原来静默退化成 0-shot，模板名仍写 5shot）；`check` 显示失败原因；IFEval 用 `python -c` 包装固定 `langdetect` 种子（涉及 21% 的题） |
 | 2.5.0 | 新增 `multi_turn`：40 段对话，三族（记忆保持 / 指令持续 / 信息更新），逐轮记录 `cached_tokens`；`report` 打印按族的准确率与逐轮缓存命中 |

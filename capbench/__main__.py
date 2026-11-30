@@ -117,10 +117,13 @@ def cmd_build(args):
         print(f"\n=== {name}")
         t0 = time.time()
         kwargs = {}
-        if args.limit:
+        if args.limit and name == "mmlu_pro":
+            # --limit 只给 mmlu。原来它会被传给所有带 limit 参数的构建函数，
+            # `build --limit 100` 会连 longbench 一起砍到 100 题。
             kwargs["limit"] = args.limit
         if name == "longbench_v2":
             kwargs["per_cell"] = args.per_cell
+            kwargs["limit"] = args.lb_limit
         if name == "ruler":
             kwargs["data_dir"] = data
             kwargs["repeat"] = args.ruler_repeat
@@ -697,8 +700,10 @@ def main(argv=None):
     b = sub.add_parser("build", help="下载并按固定策略抽样")
     common(b, model=False)
     b.add_argument("--seed", type=int, default=DEFAULT_SEED)
-    b.add_argument("--limit", type=int, default=None, help="mmlu 题量上限")
+    b.add_argument("--limit", type=int, default=None, help="只影响 mmlu 的题量")
     b.add_argument("--per-cell", type=int, default=14, help="longbench 每格上限")
+    b.add_argument("--lb-limit", type=int, default=150,
+                   help="longbench 总题数上限（默认 150）")
     b.add_argument("--ruler-repeat", type=int, default=1,
                    help="ruler 每格重复次数；出曲线建议 4")
     b.add_argument("--mt-lengths", default=None,

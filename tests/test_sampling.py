@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from capbench.tasks import reservoir_by_cell
+from capbench.tasks import _quota_round_robin, reservoir_by_cell
 
 FAILED = []
 
@@ -65,6 +65,17 @@ total = sum(hits.values()) or 1
 check("前半段入选占比在 45–55%", 0.45 <= front / total <= 0.55, True)
 check("后半段入选占比在 45–55%", 0.45 <= back / total <= 0.55, True)
 check("所有题都可能入选", all(v > 0 for v in hits.values()), True)
+
+# 4b. 轮转配额：总量精确、格子尽量均衡、不超容量
+sizes = {f"c{i}": n for i, n in enumerate([14, 14, 14, 14, 14, 14, 14, 14, 14,
+                                           14, 14, 14, 12, 12, 9, 6, 4])}
+q = _quota_round_robin(sizes, 150)
+check("配额总量等于目标", sum(q.values()), 150)
+check("不超每格容量", all(q[k] <= sizes[k] for k in sizes), True)
+big = [q[k] for k in sizes if sizes[k] >= 10]
+check("大格子之间最多差 1", max(big) - min(big) <= 1, True)
+q2 = _quota_round_robin({"a": 2, "b": 3}, 100)
+check("容量不足时全取", q2, {"a": 2, "b": 3})
 
 # 5. 各格独立：多加一道题不能把别格的结果带偏
 got1, _ = run(120, cells=2)

@@ -1,6 +1,6 @@
 {
   "suite": "capbench",
-  "version": "2.5.1",
+  "version": "2.6.0",
   "schema": 3,
   "seed": 2026,
   "built_at": "2026-11-30",
@@ -97,43 +97,43 @@
       "shape": "longctx",
       "source": "zai-org/LongBench-v2",
       "license": "MIT",
-      "n": 200,
+      "n": 150,
       "metric": "accuracy（0-shot，抽取 \"The correct answer is (X)\"）",
       "judge": "local",
       "official_decode": {
         "temperature": 0.1,
         "max_tokens": 128
       },
-      "policy": "按 domain × length 分层，每格蓄水池均匀随机 14，总量上限 200",
+      "policy": "按 domain × length 分层，每格蓄水池均匀随机 14，轮转配额收到 150 题",
       "by_length": {
-        "long": 56,
-        "medium": 76,
-        "short": 68
+        "long": 44,
+        "medium": 55,
+        "short": 51
       },
       "by_cell": {
-        "Code Repository Understanding | long": 14,
+        "Code Repository Understanding | long": 10,
         "Code Repository Understanding | medium": 9,
-        "Code Repository Understanding | short": 12,
-        "Long In-context Learning | long": 14,
-        "Long In-context Learning | medium": 14,
-        "Long In-context Learning | short": 12,
+        "Code Repository Understanding | short": 10,
+        "Long In-context Learning | long": 10,
+        "Long In-context Learning | medium": 10,
+        "Long In-context Learning | short": 10,
         "Long Structured Data Understanding | long": 6,
-        "Long Structured Data Understanding | medium": 14,
+        "Long Structured Data Understanding | medium": 9,
         "Long Structured Data Understanding | short": 4,
-        "Long-dialogue History Understanding | medium": 14,
-        "Long-dialogue History Understanding | short": 14,
-        "Multi-Document QA | long": 14,
-        "Multi-Document QA | medium": 14,
-        "Multi-Document QA | short": 14,
-        "Single-Document QA | long": 14,
-        "Single-Document QA | medium": 14,
-        "Single-Document QA | short": 14
+        "Long-dialogue History Understanding | medium": 9,
+        "Long-dialogue History Understanding | short": 9,
+        "Multi-Document QA | long": 9,
+        "Multi-Document QA | medium": 9,
+        "Multi-Document QA | short": 9,
+        "Single-Document QA | long": 9,
+        "Single-Document QA | medium": 9,
+        "Single-Document QA | short": 9
       },
       "source_total": 503,
       "file": "longbench_v2.jsonl",
-      "size_mb": 209.5,
-      "sha256_16": "5d4df6a45cca3fdd",
-      "build_seconds": 81.8
+      "size_mb": 171.25,
+      "sha256_16": "0f0e548db556dd6a",
+      "build_seconds": 91.7
     },
     "ruler": {
       "task": "ruler",
