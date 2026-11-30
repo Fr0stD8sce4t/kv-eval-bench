@@ -15,6 +15,7 @@
 合计 1,257 题（含 42 段多轮对话）。另有一条**不属于准确率**的检查：
 
 | `consistency` | 无损性 | 自选 40 | **逐 token 100% 相同** | 本地对照 |
+| `noise` | 健壮性 / 确定性 | 自选 20 | 成功率 100%、同输入两次一致 | 本地对照 |
 
 **想验证什么改动该跑哪一项、通过线在哪：[`docs/能力与测试集映射.md`](docs/能力与测试集映射.md)。**
 
@@ -215,6 +216,7 @@ capbench/
 │   ├─ ifeval.py             IFEval 封装：调 lm_eval、解析结果、并进报表
 │   ├─ ruler.py              RULER 式 NIAH 生成（长度 × 位置可控）
 │   ├─ consistency.py        逐 token 对照：冷/热、双端点
+│   ├─ noise.py              随机输入：健壮性与确定性
 │   ├─ multiturn.py          多轮对话生成（记忆保持 / 指令持续 / 信息更新）
 │   └─ __main__.py           CLI：list / build / check / eval / ifeval / report / compare
 ├─ splits/                   固定划分（进版本库）：id 列表 + sha256 + 5-shot 示例
@@ -226,6 +228,7 @@ capbench/
 ├─ tests/test_ruler.py       RULER 题结构（针位置 / 覆盖 / 判分）
 ├─ tests/test_consistency.py 逐 token 比对与汇总
 ├─ tests/test_multiturn.py   多轮：规则判定 / 历史携带
+├─ tests/test_noise.py       随机输入：生成确定性 / 汇总
 ├─ data/                     （不进版本库）构建产物
 └─ results/                  聚合结果 + leaderboard.csv
 ```
@@ -289,6 +292,7 @@ seed 新建，`randrange` 退化成 `floor(u·n)`，只覆盖每格前 `per_cell
 
 | 版本 | 变更 |
 |---|---|
+| 2.7.0 | 新增 `noise`：随机 token id（直打 `/v1/completions`，不经 tokenizer）或随机文本，检查成功率、延迟长尾、以及 `--repeat 2` 下两次输出是否完全一致；不产出准确率 |
 | 2.6.3 | 修 IFEval 端点：lm_eval 的 `local-completions` 原样 POST base_url，必须给 `/v1/completions`（原来拼 `/v1`，首次请求就 404）；新增跑前预检，把真实 HTTP 错误直接抛出来，不再被 `Session is closed` 掩盖；代理提示只在确有代理痕迹时出现 |
 | 2.6.2 | 多轮报表把缓存拆成「请求命中率」与「覆盖前缀」两列：前者多轮天然接近 100%，后者才说明缓存真正覆盖了多少 prefill |
 | 2.6.1 | LongBench v2 收到 150 题：改为轮转配额（原来对候选池均匀子采样，17 个格子题量从 13 掉到 1）；`build --limit` 只影响 mmlu，LongBench 用独立的 `--lb-limit` |

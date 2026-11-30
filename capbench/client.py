@@ -84,6 +84,34 @@ class Client:
         except Exception:
             return False
 
+    def complete_ids(self, prompt_ids: list[int], max_tokens: int,
+                     temperature: float | None = None,
+                     top_p: float | None = None) -> dict:
+        """直接把 token id 列表作为 prompt 打 /v1/completions。
+
+        随机输入检查要用它：不经过 tokenizer，绕开分词差异，
+        测的是嵌入与计算路径本身。
+        """
+        body = {
+            "model": self.m.name,
+            "prompt": [int(x) for x in prompt_ids],
+            "max_tokens": int(max_tokens),
+            "temperature": self.m.temperature if temperature is None else temperature,
+            "top_p": self.m.top_p if top_p is None else top_p,
+            "stream": False,
+        }
+        body.update(self.m.extra_body or {})
+        t0 = time.perf_counter()
+        out = self._post("/v1/completions", body)
+        dt = (time.perf_counter() - t0) * 1000.0
+        ch = (out.get("choices") or [{}])[0]
+        return {
+            "text": ch.get("text") or "",
+            "finish_reason": ch.get("finish_reason"),
+            "usage": out.get("usage") or {},
+            "latency_ms": dt,
+        }
+
     def complete(self, messages: list[dict], max_tokens: int,
                  temperature: float | None = None,
                  top_p: float | None = None) -> dict:
