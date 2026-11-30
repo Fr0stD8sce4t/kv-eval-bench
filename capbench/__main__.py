@@ -548,14 +548,23 @@ def cmd_report(args):
                       "本项无法观察缓存命中（不等于缓存没生效）")
             else:
                 print(f"  缓存字段：{avail}/{total} 轮有回填")
-                print(f"  {'轮次':>4}{'缓存命中':>10}{'prompt_tokens':>16}")
+                print(f"  {'轮次':>4}{'请求命中率':>12}{'覆盖前缀':>10}"
+                      f"{'prompt_tokens':>16}")
                 for t in sorted(by_turn):
                     ds = [d for d in by_turn[t] if d.get("cached") is not None]
                     if not ds:
                         continue
+                    # 两件事必须分开：多少请求碰到了缓存、缓存覆盖了多少前缀
                     hit = sum(1 for d in ds if d["cached"]) / len(ds) * 100
-                    pt = sum(d["prompt_tokens"] for d in ds) / len(ds)
-                    print(f"  {t:>4}{hit:>9.0f}%{pt:>16.0f}")
+                    pt_sum = sum(d["prompt_tokens"] for d in ds)
+                    cover = (sum(d["cached"] for d in ds) / pt_sum * 100
+                             if pt_sum else 0.0)
+                    pt = pt_sum / len(ds)
+                    print(f"  {t:>4}{hit:>11.0f}%{cover:>9.0f}%{pt:>16.0f}")
+                print("  请求命中率 = 有缓存命中的请求占比；覆盖前缀 = 命中 token 占 "
+                      "prompt token 的比例。")
+                print("  多轮天然会命中（历史重发），所以命中率高不代表缓存对——"
+                      "正确性要用 consistency 的逐 token 对照。")
 
     if args.detail:
         for s in summaries:
