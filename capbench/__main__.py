@@ -300,6 +300,13 @@ def cmd_ifeval(args):
         print("$ " + " ".join(cmd), flush=True)
         if args.dry_run:
             return 0
+        if not args.no_preflight:
+            # 先打一条最小请求。不预检的话，lm_eval 并发时会话在首个异常后关闭，
+            # 真正的 404 会被 "Session is closed" 盖住。
+            try:
+                ifevalmod.preflight(m.base_url, m.name, api_key=m.api_key)
+            except ifevalmod.IfevalError as e:
+                sys.exit(str(e))
         run_dir.mkdir(parents=True, exist_ok=True)
         print(f"运行目录：{run_dir}")
         try:
@@ -745,6 +752,8 @@ def main(argv=None):
     f.add_argument("--from-results", default=None,
                    help="不运行，直接解析已有的 lm_eval 输出目录")
     f.add_argument("--dry-run", action="store_true", help="只打印命令")
+    f.add_argument("--no-preflight", action="store_true",
+                   help="跳过端点预检（默认会先发一条最小请求验证 /v1/completions）")
     f.set_defaults(fn=cmd_ifeval)
 
     cc = sub.add_parser("consistency", help="逐 token 对照缓存路径 / PD 传输")

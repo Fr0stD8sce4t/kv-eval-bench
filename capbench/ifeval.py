@@ -157,6 +157,56 @@ def _python_for(cli: str) -> str | None:
     return None
 
 
+def completions_url(base_url: str) -> str:
+    """lm_eval 的 local-completions 把 base_url **原样 POST**，不会补路径。
+
+    看 `lm_eval/models/api_models.py`：`session.post(self.base_url, ...)`。
+    它的默认值也是 `https://api.openai.com/v1/completions`。所以这里必须
+    给到完整的 `/v1/completions`，否则请求打到 `/v1` 上直接 404。
+    """
+    u = str(base_url).rstrip("/")
+    if u.endswith("/completions"):
+        return u
+    if u.endswith("/v1"):
+        return u + "/completions"
+    return u + "/v1/completions"
+
+
+def preflight(url: str, model_name: str, api_key: str = "EMPTY",
+              timeout: float = 30.0) -> None:
+    """先用一条最小请求验证端点，把真实 HTTP 错误抛出来。
+
+    不预检的话，lm_eval 内部并发时的会话会在首个异常后关闭，后续重试全是
+    `Session is closed`，真正的 404/400 被埋掉——排障会绕很远。
+    """
+    import json as _json
+    import urllib.error
+    import urllib.request
+
+    # 与 build_cmd 用同一套补全规则，否则会出现「命令对、预检错」的自相矛盾
+    url = completions_url(url)
+    body = _json.dumps({"model": model_name, "prompt": "hi", "max_tokens": 1,
+                        "temperature": 0.0}).encode("utf-8")
+    req = urllib.request.Request(url, data=body, method="POST")
+    req.add_header("Content-Type", "application/json")
+    if api_key:
+        req.add_header("Authorization", f"Bearer {api_key}")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            r.read(200)
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "ignore")[:300]
+        raise IfevalError(
+            f"预检失败：POST {url} 返回 HTTP {e.code}\n"
+            f"  响应：{detail}\n"
+            "  常见原因：端点路径应为 /v1/completions（不是 /v1）；"
+            "模型名与端点注册的不一致；或该服务只开了 chat 接口。") from e
+    except Exception as e:
+        raise IfevalError(
+            f"预检失败：POST {url} 连不上（{type(e).__name__}: {e}）。\n"
+            "  若是内网地址，检查 NO_PROXY 是否包含该主机。") from e
+
+
 def is_seeded(cmd: list[str]) -> bool:
     return "-c" in cmd and any("DetectorFactory.seed=0" in str(x) for x in cmd)
 
@@ -173,7 +223,7 @@ def build_cmd(cli: str, model, out_dir: Path, concurrency: int = 8,
     """
     base = model.base_url.rstrip("/")
     margs = ",".join([
-        f"base_url={base}/v1",
+        f"base_url={completions_url(base)}",
         f"model={model.name}",
         "tokenized_requests=False",
         "tokenizer_backend=none",
@@ -199,10 +249,16 @@ def run(cmd: list[str], timeout: float | None = None) -> None:
         blob = (proc.stderr or proc.stdout or "").strip()
         tail = blob.splitlines()[-12:]
         msg = f"lm_eval 失败（退出码 {proc.returncode}）：\n" + "\n".join(tail)
-        if "Proxy" in blob or "proxy" in blob:
-            msg += ("\n\n看起来请求走了代理。内网端点需要绕开：\n"
+        low = blob.lower()
+        # 只在确有代理痕迹时提示。404 / Session is closed 之类不要往代理上引，
+        # 那会把排障引到完全错误的方向。
+        if "proxyerror" in low or "connect tunnel" in low or "502 bad gateway" in low:
+            msg += ("\n\n看起来请求经过了代理。内网端点需要绕开：\n"
                     "  set NO_PROXY=127.0.0.1,localhost,<端点主机>   （Windows）\n"
                     "  export NO_PROXY=127.0.0.1,localhost,<端点主机> （bash）")
+        if "session is closed" in low:
+            msg += ("\n\n注意：`Session is closed` 是首个请求失败后 aiohttp 关闭会话导致的"
+                    "连锁报错，真正原因在更早的日志里（多半是 HTTP 4xx）。")
         raise IfevalError(msg)
 
 

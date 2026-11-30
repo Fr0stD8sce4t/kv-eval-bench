@@ -45,6 +45,11 @@ python -m capbench ifeval --model glm-flash --limit 20           # 冒烟
 python -m capbench ifeval --model glm-flash --from-results DIR   # 复用已有输出，不重跑
 ```
 
+**端点路径由工具补全**：`config/models.json` 里的 `base_url` 写到端口即可
+（`http://host:30000`），工具会补成 `http://host:30000/v1/completions`——
+lm_eval 的 `local-completions` 是**原样 POST base_url**，不会自动加路径，
+少写 `/completions` 会直接 404。跑之前还会先发一条最小请求做预检。
+
 需要先装校验器本体（仓库不 vendor 它）：
 
 ```bash

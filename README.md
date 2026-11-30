@@ -289,6 +289,7 @@ seed 新建，`randrange` 退化成 `floor(u·n)`，只覆盖每格前 `per_cell
 
 | 版本 | 变更 |
 |---|---|
+| 2.6.3 | 修 IFEval 端点：lm_eval 的 `local-completions` 原样 POST base_url，必须给 `/v1/completions`（原来拼 `/v1`，首次请求就 404）；新增跑前预检，把真实 HTTP 错误直接抛出来，不再被 `Session is closed` 掩盖；代理提示只在确有代理痕迹时出现 |
 | 2.6.2 | 多轮报表把缓存拆成「请求命中率」与「覆盖前缀」两列：前者多轮天然接近 100%，后者才说明缓存真正覆盖了多少 prefill |
 | 2.6.1 | LongBench v2 收到 150 题：改为轮转配额（原来对候选池均匀子采样，17 个格子题量从 13 掉到 1）；`build --limit` 只影响 mmlu，LongBench 用独立的 `--lb-limit` |
 | 2.6.0 | 多轮重做：加 2k/8k/32k 长度阶梯（填充轮用户侧给正文、助手只回 OK）；persistence 拆 easy/hard 并分报获取率与保持率；补多轮超窗预检与运行时溢出识别（记 skipped 不记 error）；`cached_tokens` 区分「字段缺失」与「命中 0」；`maxlen` 改为记录生成时的实际值 |

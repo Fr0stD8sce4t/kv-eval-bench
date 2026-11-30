@@ -17,8 +17,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from capbench.client import Model
 from capbench.ifeval import (SEED_WRAPPER, IfevalError, apply_budget, as_summary,
-                             build_cmd, cli_version, gen_budget, is_seeded,
-                             parse_results, sidecar_path, summarize, yaml_meta)
+                             build_cmd, cli_version, completions_url, gen_budget,
+                             is_seeded, parse_results, preflight, sidecar_path,
+                             summarize, yaml_meta)
 
 FAILED = []
 
@@ -36,8 +37,9 @@ M = Model(name="glm-flash", base_url="http://10.0.0.1:18000/", maxlen=262144)
 cmd = build_cmd("lm-eval", M, Path("/tmp/out"), concurrency=4, batch_size=8)
 args = " ".join(cmd)
 check("带 tokenizer_backend=none", "tokenizer_backend=none" in args, True)
-check("base_url 只有一个 /v1", "18000/v1,model=" in args, True)
-check("不出现 /v1/v1", "/v1/v1" in args, False)
+# lm_eval 的 local-completions 原样 POST base_url，必须给到 /v1/completions
+check("base_url 补全到 /v1/completions", "18000/v1/completions,model=" in args, True)
+check("不出现重复路径", "/v1/completions/completions" in args, False)
 check("任务名", cmd[cmd.index("--tasks") + 1], "ifeval")
 check("零样本", cmd[cmd.index("--num_fewshot") + 1], "0")
 check("保留样本", "--log_samples" in cmd, True)
@@ -63,6 +65,25 @@ with tempfile.TemporaryDirectory() as d:
 # 找不到同环境解释器时退回直接调 CLI
 c2 = build_cmd("lm-eval", M, Path("/tmp/out"))
 check("无解释器时直接用 CLI", is_seeded(c2), False)
+
+# ---------------------------------------------------------------- 端点拼装
+# lm_eval 不会自动补路径：session.post(self.base_url)，默认值是 .../v1/completions
+for raw, want in [
+    ("http://h:30000", "http://h:30000/v1/completions"),
+    ("http://h:30000/", "http://h:30000/v1/completions"),
+    ("http://h:30000/v1", "http://h:30000/v1/completions"),
+    ("http://h:30000/v1/", "http://h:30000/v1/completions"),
+    ("http://h:30000/v1/completions", "http://h:30000/v1/completions"),
+]:
+    check(f"端点补全 {raw}", completions_url(raw), want)
+
+# 预检要能报出真实错误，而不是让 lm_eval 的 Session is closed 盖住
+try:
+    preflight("http://127.0.0.1:1/v1/completions", "x", timeout=2)
+    check("预检失败会抛错", "没抛", "IfevalError")
+except IfevalError as e:
+    check("预检失败会抛错", "IfevalError", "IfevalError")
+    check("错误里带目标 URL", "127.0.0.1:1/v1/completions" in str(e), True)
 
 # ---------------------------------------------------------------- 2. 结果解析
 with tempfile.TemporaryDirectory() as d:
