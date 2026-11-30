@@ -95,9 +95,14 @@ base 与 fp8 各存一份，不会互相覆盖；`result.py` 按当前 revision 
 
 **这里仍有一处没法自证**：`lm_eval` 自己从 `google/IFEval` 下载数据，我们
 `data/ifeval.jsonl` 的 `splits/ifeval.json` 对它没有约束力。上游改题我们检测不到，
-只能靠 `n=541` 和数据集版本间接判断。另外 `langdetect` 默认不固定随机种子
-（官方建议 `DetectorFactory.seed = 0`），「用英语回答」「全大写英文」这两类检查
-存在极小概率的抖动——这一点在外部实现里，本仓库改不了，只能记在这里。
+只能靠 `n=541` 和数据集版本间接判断。
+
+**语言检测的抖动已处理**：ifeval 校验器里「用英语回答」「全大写英文」两类检查
+依赖 `langdetect`，而它默认不固定随机种子。本仓库 541 题里有 **115 题（21%）**
+涉及这两类检查，抖动会直接进分数。封装改为用 CLI 同一环境的解释器执行
+`python -c "import langdetect; langdetect.DetectorFactory.seed=0; ... cli_evaluate()"`，
+把种子钉死后**再**调 lm_eval 入口；结果里记 `langdetect_seeded` 字段。
+若当时没找到同环境解释器（退回直接调 exe），该字段为 `false`，此时分数仍有极小抖动。
 
 ## 数据格式
 

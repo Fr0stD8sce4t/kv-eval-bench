@@ -136,6 +136,31 @@ def yaml_meta(path: Path | None) -> dict:
 
 # ---------------------------------------------------------------- 命令与运行
 
+# lm_eval 的 IFEval 校验器里有两类检查调用 langdetect（判「用英语回答」、
+# 「全大写英文」），而 langdetect 默认不固定随机种子，同样的文本可能时对时错。
+# 本数据集 541 题里有 115 题（21%）涉及这两类检查，抖动会直接进分数。
+# 用 `python -c` 先把种子钉死再调 lm_eval 的入口，绕开它自己的 exe。
+SEED_WRAPPER = (
+    "import langdetect; langdetect.DetectorFactory.seed=0; "
+    "from lm_eval.__main__ import cli_evaluate; cli_evaluate()"
+)
+
+
+def _python_for(cli: str) -> str | None:
+    """CLI 所在环境里的解释器；拿不到就返回 None（退回直接调 exe）。"""
+    try:
+        exe = Path(cli).resolve()
+    except OSError:
+        return None
+    for py in _sibling_pythons(exe):
+        return str(py)
+    return None
+
+
+def is_seeded(cmd: list[str]) -> bool:
+    return "-c" in cmd and any("DetectorFactory.seed=0" in str(x) for x in cmd)
+
+
 def build_cmd(cli: str, model, out_dir: Path, concurrency: int = 8,
               batch_size: int = 8, limit: int | None = None,
               max_gen_toks: int | None = None) -> list[str]:
@@ -154,10 +179,12 @@ def build_cmd(cli: str, model, out_dir: Path, concurrency: int = 8,
         "tokenizer_backend=none",
         f"num_concurrent={concurrency}",
     ])
-    cmd = [cli, "--model", "local-completions", "--model_args", margs,
+    args = ["--model", "local-completions", "--model_args", margs,
            "--tasks", TASK, "--num_fewshot", "0",
            "--batch_size", str(batch_size),
            "--output_path", str(out_dir), "--log_samples"]
+    py = _python_for(cli)
+    cmd = ([py, "-c", SEED_WRAPPER] + args) if py else ([cli] + args)
     if max_gen_toks:
         # 官方 yaml 是 1280；思考模型要在思考阶段之后还能写出答案
         cmd += ["--gen_kwargs", f"max_gen_toks={int(max_gen_toks)},temperature=0"]

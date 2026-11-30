@@ -46,8 +46,8 @@
 export HF_ENDPOINT=https://hf-mirror.com     # 国内网络
 pip install datasets
 
-python -m capbench list                      # 看三项题数
-python -m capbench build --tasks all         # 下载并抽样（约 500 MB）
+python -m capbench list                      # 看五项题数
+python -m capbench build --tasks all         # 下载并抽样（约 220 MB）
 ```
 
 `build` 会写出 `data/*.jsonl`（题）与 `splits/*.json`（固定划分 + sha256），
@@ -80,9 +80,12 @@ python result.py --model my-model --detail          # → result.txt + results/m
 
 两段式对应 LongBench 的 `pred.py` / `result.py`：换统计口径只重跑 `result.py`，不重跑模型。
 
-`pred.py` 只跑三项本地判分的任务（`ifeval` 标为 `judge: external`，会跳过）；
+`pred.py` 只跑本地判分的四项（`ifeval` 标为 `judge: external` 会跳过）；
 IFEval 单列一条命令，因为它要外部校验器（`pip install lm-eval`，会连带 torch）。
 `result.py` 会把两边合成同一张表。
+
+完整的端到端流程（每步产物、三档跑法、常见踩点）见
+[`docs/使用流程.md`](docs/使用流程.md)。
 
 ---
 
@@ -125,6 +128,51 @@ python -m capbench compare --model glm-flash --baseline-revision base --revision
 或 `--baseline-pred`。`report` 也按 revision 过滤，不会把两次运行混成一个分数。
 
 榜单模板在 [`results/leaderboard.csv`](results/leaderboard.csv)。
+
+---
+
+## 判分稳定性
+
+**先说结论**：五项里四项是纯函数判分，同输入必得同分；IFEval 依赖外部校验器，
+其中 21% 的题涉及语言检测，已经把它的随机种子钉住。模型自身的采样温度也会影响结果，
+所以协议里统一 `temperature=0`。
+
+| 任务 | 判分实现 | 确定性 | 已知抖动来源 |
+|---|---|---|---|
+| `mmlu_pro` | 正则抽 `The answer is (X)` | 纯函数 | 无（前提是 5-shot 示例齐全，缺示例会直接报错而不是静默变 0-shot） |
+| `longbench_v2` | 正则抽 `The correct answer is (X)` | 纯函数 | 无；但**分母随 `maxlen` 变**（超窗跳过），必须连同 `over` / `maxlen` 一起报 |
+| `ruler` | 取正文最后一个数字 | 纯函数 | 无；启发式本身有偏差（见下） |
+| `multi_turn` | 规则：数字 / 结尾串 / 无大写 / 包含 | 纯函数 | 无 |
+| `ifeval` | lm_eval 官方校验器 | 已固定 `langdetect` 种子 | 校验器版本变了口径就变，版本与 yaml 哈希记在侧车里 |
+
+### 稳定性靠三件事兜住
+
+1. **数据可复现**：`splits/*.json` 存 id + `sha256_16`。换机器重建后逐字节比对，
+   不一致就是换了题。三项在新机器上实测重建，sha 完全一致。
+2. **配置进结果**：`results/{model}.json` 记录 endpoint、`maxlen`、每任务的 `decode`
+   与模板名。半年后能回答"这个分数是什么配置跑出来的"。
+3. **`compare` 而不是比分数**：两次独立跑的分辨率只有 6–10pp，
+   逐题配对（McNemar）才能看住 2–3pp 的差异。
+
+### 已知的判分偏差（不影响确定性，但影响解读）
+
+- **`ruler` 取最后一个数字**：模型若在结尾附注「（7 位）」这类短数字，会被当成答案。
+  题面已要求「只回答数字」，实际发生概率低，但出现时是假阴性。
+- **`mmlu_pro` 是 500 题子集**：绝对分不能与官方 12k 榜单比，只能同仓库纵向比。
+- **`longbench_v2` 超窗跳过而非官方截断**：分母不同，不可与公开榜单横比。
+- **`multi_turn` 的 `no_upper` 会误伤缩写**（TCP、JSON）——指令就是「全部小写」，
+  模型应当照做，这是有意的严格。
+
+### 自检两分钟
+
+```bash
+python -m capbench check --model X           # 数据/模板/示例/端点
+python tests/test_scoring.py                 # 判分规则
+python tests/test_ruler.py                   # 题结构 + 针位置
+python tests/test_multiturn.py               # 多轮规则 + 历史携带
+python tests/test_ifeval.py                  # 命令拼装 + 结果解析
+python tests/test_consistency.py             # 逐 token 比对
+```
 
 ---
 
@@ -241,6 +289,7 @@ seed 新建，`randrange` 退化成 `floor(u·n)`，只覆盖每格前 `per_cell
 
 | 版本 | 变更 |
 |---|---|
+| 2.5.1 | 修判分稳定性三处：5-shot 示例缺失时改为报错（原来静默退化成 0-shot，模板名仍写 5shot）；`check` 显示失败原因；IFEval 用 `python -c` 包装固定 `langdetect` 种子（涉及 21% 的题） |
 | 2.5.0 | 新增 `multi_turn`：40 段对话，三族（记忆保持 / 指令持续 / 信息更新），逐轮记录 `cached_tokens`；`report` 打印按族的准确率与逐轮缓存命中 |
 | 2.4.0 | 新增 `ruler`（RULER 式 NIAH，长度 × 位置可控）与 `consistency`（逐 token 无损性对照）；新增 `docs/能力与测试集映射.md`；修 Windows GBK 控制台下 `⚠` 导致整批中断、`report` 里变量遮蔽 |
 | 2.3.0 | 移除 `gpqa_diamond`：无官方判分器、数据 gated、SE 最大（3.6pp）。题目 1439 → 1241，`splits/`、`data/`、模板与数据卡同步删除；自由作答判分路径一并移除 |

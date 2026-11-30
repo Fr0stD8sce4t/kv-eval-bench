@@ -75,9 +75,18 @@ def render(row: dict, shape: str, variant: str = "0shot",
         q_tpl = _read("mmlu_pro_question.txt", directory)
         cat = str((row.get("meta") or {}).get("category") or "all")
         parts = [_sub(header, subject=cat)]
-        if n_shot and exemplars:
+        if n_shot:
+            # 不能静默退回 0-shot：提示长度从 5.2k 字符掉到 0.9k，
+            # 分数会差几个 pp，而模板名仍写着 5shot——这是最难发现的一类错。
+            if not exemplars:
+                raise ValueError(
+                    "缺 splits/exemplars_mmlu_pro.json，5-shot 无法装配。"
+                    "先跑 build mmlu_pro，或显式用 --prompt-variant 0shot")
+            few = (exemplars.get(cat) or [])
+            if len(few) < n_shot:
+                raise ValueError(f"类别 {cat} 只有 {len(few)} 条 5-shot 示例，要求 {n_shot}")
             ex_tpl = _read("mmlu_pro_example.txt", directory)
-            for ex in (exemplars.get(cat) or [])[:n_shot]:
+            for ex in few[:n_shot]:
                 cot = (ex.get("cot") or "").strip()
                 ans = f"({ex['answer']})"
                 answer = cot if ans in cot else f"{cot}\nThe answer is {ans}."

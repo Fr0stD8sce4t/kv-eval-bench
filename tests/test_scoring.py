@@ -67,8 +67,8 @@ p, name = render({"question": "Q", "options": ["x", "y"]}, "mmlu", "0shot",
 check("mmlu 0shot 模板名", name, "mmlu_pro_0shot")
 check("mmlu 0shot 不含示例", "The answer is" in p, True)
 
-ex = {"physics": [{"question": "e", "options": ["a"], "answer": "A",
-                   "cot": "reason"}]}
+ex = {"physics": [{"question": f"e{i}", "options": ["a"], "answer": "A",
+                   "cot": "reason"} for i in range(5)]}
 p, name = render({"question": "Q", "options": ["x"], "meta": {"category": "physics"}},
                  "mmlu", "5shot", exemplars=ex)
 check("mmlu 5shot 模板名", name, "mmlu_pro_5shot")
@@ -78,6 +78,20 @@ p, _ = render({"context": "DOC", "question": "Q",
                "options": ["a", "b", "c", "d"]}, "longctx", "0shot")
 check("LongBench 官方结尾", p.endswith('"The correct answer is (insert answer here)".'), True)
 check("LongBench 选项带括号", "(A) a" in p, True)
+
+# 5-shot 缺示例必须报错，不能静默退化成 0-shot（分数会差几个 pp）
+row_mmlu = {"question": "Q", "options": ["x", "y"], "meta": {"category": "physics"}}
+try:
+    render(row_mmlu, "mmlu", "5shot", None, {})
+    check("缺示例时报错", "没抛异常", "ValueError")
+except ValueError:
+    check("缺示例时报错", "ValueError", "ValueError")
+ex2 = {"physics": [{"question": "e", "options": ["a"], "answer": "A", "cot": "r"}]}
+try:
+    render(row_mmlu, "mmlu", "5shot", None, ex2)     # 只有 1 条，要求 5 条
+    check("示例不足时报错", "没抛异常", "ValueError")
+except ValueError:
+    check("示例不足时报错", "ValueError", "ValueError")
 
 print()
 if FAILED:

@@ -173,6 +173,9 @@ def cmd_check(args):
     print("-" * 96)
     ex = load_exemplars(Path(args.splits))
     missing = []
+    why: dict[str, str] = {}
+    if "mmlu_pro" in _tasks(args.tasks) and not ex:
+        print("! 缺 splits/exemplars_mmlu_pro.json —— 5-shot 装不起来")
     for name in _tasks(args.tasks):
         t = TASKS[name]
         p = Path(args.data) / f"{name}.jsonl"
@@ -182,6 +185,7 @@ def cmd_check(args):
                          t.shape, args.prompt_variant, Path(args.prompts), ex)[1]
         except Exception as e:
             tpl = f"!{type(e).__name__}"
+            why[name] = str(e)
         if p.exists():
             n = sum(1 for _ in p.open(encoding="utf-8"))
             status = f"OK ({n})" + ("  [judge: external]" if t.judge == "external" else "")
@@ -283,14 +287,14 @@ def cmd_ifeval(args):
                      "  装：pip install lm-eval   （连带 torch，只为了跑 IFEval）\n"
                      "  已有输出可直接复用：--from-results <目录>")
         run_dir = results_dir / m.name / f"{time.strftime('%Y%m%d-%H%M%S')}-{m.revision}"
-        run_dir.mkdir(parents=True, exist_ok=True)
-        print(f"运行目录：{run_dir}")
         cmd = ifevalmod.build_cmd(cli, m, run_dir, concurrency=args.concurrency,
                                   batch_size=args.batch_size, limit=args.limit,
                                   max_gen_toks=mt)
         print("$ " + " ".join(cmd), flush=True)
         if args.dry_run:
             return 0
+        run_dir.mkdir(parents=True, exist_ok=True)
+        print(f"运行目录：{run_dir}")
         try:
             ifevalmod.run(cmd)
         except ifevalmod.IfevalError as e:
@@ -305,6 +309,8 @@ def cmd_ifeval(args):
     # 去填——旧结果可能只给了 1280。
     ifevalmod.apply_budget(rec["lm_eval"], from_results=bool(args.from_results),
                            explicit=args.max_gen_toks, passed=mt)
+    rec["lm_eval"]["langdetect_seeded"] = (
+        None if args.from_results else ifevalmod.is_seeded(cmd))
 
     p = ifevalmod.sidecar_path(ROOT / "results", m.name, m.revision)
     p.parent.mkdir(parents=True, exist_ok=True)

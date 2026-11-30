@@ -16,9 +16,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from capbench.client import Model
-from capbench.ifeval import (IfevalError, apply_budget, as_summary, build_cmd,
-                             cli_version, gen_budget, parse_results,
-                             sidecar_path, summarize, yaml_meta)
+from capbench.ifeval import (SEED_WRAPPER, IfevalError, apply_budget, as_summary,
+                             build_cmd, cli_version, gen_budget, is_seeded,
+                             parse_results, sidecar_path, summarize, yaml_meta)
 
 FAILED = []
 
@@ -47,6 +47,22 @@ cmd2 = build_cmd("lm-eval", M, Path("/tmp/out"), max_gen_toks=8192, limit=10)
 a2 = " ".join(cmd2)
 check("思考模型覆盖输出上限", "max_gen_toks=8192" in a2, True)
 check("冒烟 limit", "--limit 10" in a2, True)
+
+# 种子包装：langdetect 不固定种子会让「用英语回答」「全大写英文」两类检查抖动
+check("包装里固定了 langdetect 种子", "DetectorFactory.seed=0" in SEED_WRAPPER, True)
+with tempfile.TemporaryDirectory() as d:
+    scripts = Path(d) / "Scripts"
+    scripts.mkdir()
+    (scripts / "python.exe").write_text("", encoding="utf-8")
+    fake_cli = scripts / "lm-eval.exe"
+    fake_cli.write_text("", encoding="utf-8")
+    c = build_cmd(str(fake_cli), M, Path(d) / "out")
+    check("找到同环境解释器时走包装", is_seeded(c), True)
+    check("命令以该解释器开头", Path(c[0]).name, "python.exe")
+    check("参数原样跟在 -c 之后", "--tasks" in c and c[c.index("--tasks") + 1], "ifeval")
+# 找不到同环境解释器时退回直接调 CLI
+c2 = build_cmd("lm-eval", M, Path("/tmp/out"))
+check("无解释器时直接用 CLI", is_seeded(c2), False)
 
 # ---------------------------------------------------------------- 2. 结果解析
 with tempfile.TemporaryDirectory() as d:
