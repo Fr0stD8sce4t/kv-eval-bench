@@ -25,7 +25,6 @@ from pathlib import Path
 from . import __version__
 from . import config as cfgmod
 from . import consistency as consmod
-from . import noise as noisemod
 from . import ifeval as ifevalmod
 from .client import Client, Model
 from .prompts import render
@@ -387,35 +386,6 @@ def cmd_consistency(args):
     print()
     print(f"-> {out}")
     return 0 if s.get("identical_rate") in (None, 100.0) else 1
-
-
-# ---------------------------------------------------------------- noise
-
-def cmd_noise(args):
-    """随机输入：健壮性 + 确定性。不产出准确率。"""
-    m = _model(args)
-    mt = args.max_tokens or m.max_tokens        # 没给就用模型配置里的上限
-    prompts = noisemod.gen_prompts(args.seed, args.n, args.mode,
-                                   length=args.prompt_len, vocab=args.vocab)
-    print(f"{m.name}  mode={args.mode}  请求 {len(prompts)} × {args.repeat} 轮  "
-          f"并发 {args.concurrency}  长度 {args.prompt_len}  max_tokens={mt}")
-    if args.mode == "ids":
-        print("  走 /v1/completions，prompt 是 token id 列表（不经 tokenizer）")
-    recs = noisemod.run(m, prompts, args.mode, args.concurrency,
-                        mt, args.repeat)
-    s = noisemod.summarize(recs, args.repeat)
-    noisemod.print_report(s, args.mode, args.repeat)
-
-    out = Path(args.out) if args.out else (
-        ROOT / "results" / f"noise-{m.name}-{args.mode}.json")
-    noisemod.write_json(out, {
-        "model": m.name, "endpoint": m.base_url, "mode": args.mode,
-        "seed": args.seed, "length": args.prompt_len, "repeat": args.repeat,
-        "max_tokens": mt,
-        "ran_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        "summary": s, "per_item": recs})
-    print(f"-> {out}")
-    return 0 if s["errors"] == 0 else 1
 
 
 # ---------------------------------------------------------------- report
@@ -798,20 +768,6 @@ def main(argv=None):
                     default="mmlu_pro",
                     choices=["mmlu_pro", "longbench_v2", "ruler"])
     cc.set_defaults(fn=cmd_consistency)
-
-    nz = sub.add_parser("noise", help="随机输入：健壮性与确定性（不是准确率）")
-    common(nz)
-    nz.add_argument("--mode", choices=["ids", "text"], default="ids",
-                    help="ids=随机 token id（走 completions）；text=随机文本")
-    nz.add_argument("--n", type=int, default=20)
-    nz.add_argument("--prompt-len", dest="prompt_len", type=int, default=128,
-                    help="ids 模式的 token 数 / text 模式的词数基准")
-    nz.add_argument("--vocab", type=int, default=30000, help="ids 的取值范围上限")
-    nz.add_argument("--repeat", type=int, default=1, help=">1 时检查两次输出是否一致")
-    nz.add_argument("--concurrency", type=int, default=4)
-    nz.add_argument("--seed", type=int, default=DEFAULT_SEED)
-    nz.add_argument("--out", default=None)
-    nz.set_defaults(fn=cmd_noise)
 
     r = sub.add_parser("report", help="汇总 pred/ 出表格")
     common(r)
