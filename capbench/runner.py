@@ -53,7 +53,13 @@ def over_context(row: dict, model: Model, gen_tokens: int) -> bool:
     跳过的题单独统计（`over_ctx`），不进准确率分母，报告里必须一并给出。
     """
     ratio = max(model.chars_per_token, 0.5)
-    est = (len(row.get("context") or "") + len(row.get("question") or "")) / ratio
+    if row.get("turns"):
+        # 多轮：每轮都把历史重发，助手回复也累积。按「用户侧全文 + 每轮生成」
+        # 估上界，宁可略保守也不要跑到一半被服务端拒。
+        chars = sum(len(t) for t in row["turns"])
+        est = chars / ratio + len(row["turns"]) * gen_tokens * 0.5
+    else:
+        est = (len(row.get("context") or "") + len(row.get("question") or "")) / ratio
     return est + gen_tokens > model.maxlen
 
 
@@ -65,6 +71,20 @@ def effective_decode(model: Model, task: str) -> dict:
     mt = model.max_tokens if model.lock_max_tokens else \
         (official.get("max_tokens") or model.max_tokens)
     return {"temperature": float(temp), "top_p": float(top_p), "max_tokens": int(mt)}
+
+
+class ContextOverflow(RuntimeError):
+    """上下文撑破模型窗口（服务端拒绝）。与网络错误区分开：前者是设计问题，
+    后者是环境问题。"""
+
+
+_CTX_HINTS = ("context length", "maximum context", "context_length_exceeded",
+              "too long", "input length", "exceeds the maximum", "prompt is too long")
+
+
+def _looks_like_context_error(msg: str) -> bool:
+    low = msg.lower()
+    return any(k in low for k in _CTX_HINTS)
 
 
 def run_turns(client: Client, row: dict, dec: dict) -> dict:
@@ -82,7 +102,13 @@ def run_turns(client: Client, row: dict, dec: dict) -> dict:
     for i, user in enumerate(row["turns"]):
         msgs.append({"role": "user", "content": user})
         total_chars += len(user)
-        resp = client.complete(msgs, dec["max_tokens"], dec["temperature"], dec["top_p"])
+        try:
+            resp = client.complete(msgs, dec["max_tokens"], dec["temperature"],
+                                   dec["top_p"])
+        except Exception as e:
+            if _looks_like_context_error(str(e)):
+                raise ContextOverflow(f"第 {i} 轮撑破窗口：{e}") from e
+            raise
         text = resp.get("text") or ""
         msgs.append({"role": "assistant", "content": text})
         replies.append(text)
@@ -90,9 +116,12 @@ def run_turns(client: Client, row: dict, dec: dict) -> dict:
         if resp.get("finish_reason") == "length":
             truncated += 1
         usage = resp.get("usage") or {}
+        ptd = usage.get("prompt_tokens_details")
+        # 端点不回填时记 None：报表要能区分"字段缺失"与"命中为 0"
+        cached = ptd.get("cached_tokens") if isinstance(ptd, dict) else None
         detail.append({
             "turn": i,
-            "cached": (usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0),
+            "cached": cached,
             "prompt_tokens": usage.get("prompt_tokens", 0),
             "chars": len(text),
             "latency_ms": round(resp.get("latency_ms", 0.0), 1),
@@ -111,7 +140,7 @@ def run_turns(client: Client, row: dict, dec: dict) -> dict:
         "output_text": (replies[-1] or "")[:4000],
         "finish_reason": detail[-1]["finish"] if detail else None,
         "usage": last_usage,
-        "cached_tokens": detail[-1]["cached"] if detail else 0,
+        "cached_tokens": detail[-1]["cached"] if detail else None,
         "latency_ms": round(sum(d["latency_ms"] for d in detail), 1),
         "turns_detail": detail,
         "n_truncated": truncated,
@@ -138,11 +167,17 @@ def generate(model: Model, task: str, rows: list[dict],
             rec = {"task": task, "item_id": row["id"], "model": model.name,
                    "revision": model.revision, "template": "",
                    "answer": row.get("answer"), "meta": row.get("meta") or {},
-                   "decode": dec}
+                   "decode": dec, "maxlen": model.maxlen}
             if row.get("turns"):
                 # 多轮：每轮都发"此前全部历史 + 本轮"，逐轮记录缓存命中
                 rec["template"] = "chat"
-                rec.update(run_turns(client, row, dec))
+                if over_context(row, model, dec["max_tokens"]):
+                    rec.update({"skipped": "over_context", "correct": None,
+                                "scored": False, "output_text": "",
+                                "latency_ms": 0.0, "finish_reason": "skipped",
+                                "skip_reason": "预检估算超出 maxlen"})
+                else:
+                    rec.update(run_turns(client, row, dec))
             else:
                 prompt, tpl_name = render(row)
                 rec["template"] = tpl_name
@@ -170,6 +205,12 @@ def generate(model: Model, task: str, rows: list[dict],
                                           or {}).get("cached_tokens", 0),
                         "latency_ms": round(resp.get("latency_ms", 0.0), 1),
                     })
+        except ContextOverflow as e:
+            rec = {"task": task, "item_id": row.get("id"), "model": model.name,
+                   "revision": model.revision, "template": tpl_name,
+                   "skipped": "over_context", "correct": None, "scored": False,
+                   "output_text": "", "latency_ms": 0.0,
+                   "finish_reason": "skipped", "skip_reason": str(e)}
         except Exception as e:
             rec = {"task": task, "item_id": row.get("id"), "model": model.name,
                    "revision": model.revision, "template": tpl_name,
@@ -214,7 +255,7 @@ def summarize(task: str, model: Model, recs: list[dict]) -> dict:
                            if ok else None),
         "template": (scored or ok or [{}])[0].get("template"),
         "decode": dec,
-        "maxlen": model.maxlen,
+        "maxlen": (recs[0].get("maxlen") if recs else None) or model.maxlen,
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
     }
 

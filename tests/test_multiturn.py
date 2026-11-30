@@ -11,7 +11,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from capbench.runner import run_turns
+from capbench.runner import (ContextOverflow, _looks_like_context_error,
+                             over_context, run_turns)
+from capbench.client import ClientError, Model
 from capbench.scoring import check_spec, score_multiturn
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -99,11 +101,41 @@ c2.complete = (lambda orig: (lambda *a: dict(orig(*a), finish_reason="length")))
 rec2 = run_turns(c2, row2, {"temperature": 0.0, "top_p": 1.0, "max_tokens": 64})
 check("截断轮次被计数", rec2["n_truncated"], 3)
 
+# ---------------------------------------------------------------- 超窗
+row_big = {"turns": ["x" * 30000, "y" * 30000, "z" * 30000]}
+small = Model(name="m", maxlen=8192, max_tokens=256)
+big = Model(name="m", maxlen=1048576, max_tokens=256)
+check("多轮超窗预检能拦住", over_context(row_big, small, 256), True)
+check("窗口够大就不拦", over_context(row_big, big, 256), False)
+check("识别 context length 类报错",
+      _looks_like_context_error("HTTP 400: The input is too long: context length"), True)
+check("普通错误不误判", _looks_like_context_error("connection refused"), False)
+
+class OverflowClient:
+    def complete(self, *a, **kw):
+        raise ClientError("HTTP 400: maximum context length exceeded")
+
+try:
+    run_turns(OverflowClient(), {"turns": ["a", "b"], "checks": {}}, 
+              {"temperature": 0.0, "top_p": 1.0, "max_tokens": 8})
+    check("撑破窗口抛 ContextOverflow", "没抛", "ContextOverflow")
+except ContextOverflow:
+    check("撑破窗口抛 ContextOverflow", "ContextOverflow", "ContextOverflow")
+
 # ---------------------------------------------------------------- 数据
 if DATA.exists():
     rows = [json.loads(l) for l in DATA.open(encoding="utf-8")]
-    check("三族齐全", sorted({r["meta"]["family"] for r in rows}),
-          ["persistence", "retention", "revision"])
+    fams = {r["meta"]["family"] for r in rows}
+    check("族齐全", sorted(fams), ["persistence", "retention", "revision"])
+    check("persistence 分两档",
+          sorted({r["meta"]["difficulty"] for r in rows
+                  if r["meta"]["family"] == "persistence"}), ["easy", "hard"])
+    long_fam = [r for r in rows if r["meta"]["family"] in ("retention", "revision")]
+    check("记忆/更新族有长度阶梯", len({r["meta"]["target_len"] for r in long_fam}) >= 3, True)
+    # 上下文真的到了设定量级（允许丢掉首尾少量）
+    short = [r for r in long_fam
+             if r["meta"]["ctx_chars"] >= r["meta"]["target_len"] * 2.5]
+    check("上下文达到目标长度的 80% 以上", len(short), len(long_fam))
     bad = 0
     for r in rows:
         for k in (r.get("checks") or {}):
@@ -111,9 +143,12 @@ if DATA.exists():
                 bad += 1
     check("检查轮次下标都在范围内", bad, 0)
     check("每段都有检查项", all(r.get("checks") for r in rows), True)
-    check("revision 的新旧值不同",
+    check("revision 新旧值不同",
           all(r["meta"]["superseded"] != r["answer"] for r in rows
               if r["meta"]["family"] == "revision"), True)
+    check("persistence 检查覆盖第 1 轮之后所有轮",
+          all(all(str(i) in r["checks"] for i in range(1, len(r["turns"])))
+              for r in rows if r["meta"]["family"] == "persistence"), True)
 else:
     print("跳过数据检查：还没有 data/multi_turn.jsonl")
 

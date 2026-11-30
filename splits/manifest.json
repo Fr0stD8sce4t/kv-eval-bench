@@ -1,6 +1,6 @@
 {
   "suite": "capbench",
-  "version": "2.4.0",
+  "version": "2.5.1",
   "schema": 3,
   "seed": 2026,
   "built_at": "2026-11-30",
@@ -181,24 +181,31 @@
       "shape": "chat",
       "source": "自建（三族：记忆保持 / 指令持续 / 信息更新）",
       "license": "MIT（生成逻辑）",
-      "n": 40,
+      "n": 42,
       "metric": "accuracy，逐轮约束全满足才算对；另看逐轮缓存命中",
       "judge": "local",
       "official_decode": {
         "temperature": 0.0,
         "max_tokens": 512
       },
-      "policy": "自建三族：retention/persistence/revision，共 40 段对话",
+      "policy": "长度 3 档 × 记忆/更新 两族 + 持续两档，共 42 段",
+      "lengths_tok": [
+        2048,
+        8192,
+        32768
+      ],
       "per_family": {
+        "revision": 12,
         "retention": 18,
-        "revision": 10,
-        "persistence": 12
+        "persistence/easy": 6,
+        "persistence/hard": 6
       },
-      "note": "判分全为规则（数字/结尾/大小写/包含），不依赖 judge 模型",
+      "chars_per_token": 3.0,
+      "note": "填充轮用户侧给正文、助手只回 OK，上下文可控；超窗由预检与运行时溢出两条路共同拦截",
       "file": "multi_turn.jsonl",
-      "size_mb": 0.03,
-      "sha256_16": "a7a4847adfd40fb6",
-      "build_seconds": 0.0
+      "size_mb": 1.41,
+      "sha256_16": "7fb30b2bdeb4813d",
+      "build_seconds": 1.8
     }
   },
   "mmlu_exemplars": {

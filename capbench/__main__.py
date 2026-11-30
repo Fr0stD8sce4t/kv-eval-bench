@@ -124,6 +124,10 @@ def cmd_build(args):
         if name == "ruler":
             kwargs["data_dir"] = data
             kwargs["repeat"] = args.ruler_repeat
+        if name == "multi_turn":
+            kwargs["data_dir"] = data
+            if args.mt_lengths:
+                kwargs["lengths"] = tuple(int(x) for x in args.mt_lengths.split(","))
         try:
             rows, meta = build_one(name, args.seed, **kwargs)
         except Exception as e:
@@ -490,30 +494,65 @@ def cmd_report(args):
         print(f"  衰减判据：相邻长度档的掉幅是否显著大于基线；"
               f"单格仅 {mins} 题，别拿 0%/100% 当结论。")
 
-    mtr = [r for r in by_task.get("multi_turn", []) if "error" not in r
-           and r.get("scored")]
-    if mtr:
+    mt_all = [r for r in by_task.get("multi_turn", []) if "error" not in r]
+    mtr = [r for r in mt_all if r.get("scored")]
+    if mt_all:
         print()
-        print("[multi_turn] 按族，以及逐轮的会话内缓存命中")
+        print("[multi_turn] 按族（含上下文规模与逐轮缓存）")
         fam: dict = {}
-        for r in mtr:
-            fam.setdefault((r.get("meta") or {}).get("family", "-"), []).append(
-                bool(r["correct"]))
-        for f, xs in sorted(fam.items()):
-            print(f"  {f:<12}{len(xs):>4} 段   {sum(xs) / len(xs) * 100:>5.0f}%")
+        for r in mt_all:
+            md = r.get("meta") or {}
+            key = md.get("family", "-")
+            if key == "persistence":
+                key += "/" + str(md.get("difficulty", "-"))
+            fam.setdefault(key, []).append(r)
+        for f, rs in sorted(fam.items()):
+            scored = [r for r in rs if r.get("scored")]
+            skipped = len(rs) - len(scored)
+            acc = f"{sum(1 for r in scored if r['correct']) / len(scored) * 100:>4.0f}%"                 if scored else "   - "
+            ctx = [max((d["prompt_tokens"] for d in r.get("turns_detail") or []),
+                       default=0) for r in scored]
+            ctx = [c for c in ctx if c]
+            med = sorted(ctx)[len(ctx) // 2] if ctx else 0
+            tail = f"   跳过 {skipped}（超窗）" if skipped else ""
+            print(f"  {f:<18}{len(rs):>3} 段   {acc}"
+                  f"   末轮上下文中位 {med} tok{tail}")
+
+        # persistence 拆成「获取」与「保持」：第一版混在一起，0% 说不出原因
+        for f, rs in sorted(fam.items()):
+            if not f.startswith("persistence"):
+                continue
+            first = [r for r in rs if (r.get("check_detail") or {}).get("1")]
+            later = [(r.get("check_detail") or {}) for r in rs]
+            n_later = sum(len([k for k in d if int(k) >= 2]) for d in later)
+            ok_later = sum(sum(1 for k, v in d.items() if int(k) >= 2 and v)
+                           for d in later)
+            print(f"  {f}: 获取率(第1轮) {len(first)}/{len(rs)}"
+                  f"   保持率(第2轮起) "
+                  f"{(ok_later / n_later * 100 if n_later else 0):.0f}%")
+
         by_turn: dict = {}
+        avail = total = 0
         for r in mtr:
             for d in r.get("turns_detail") or []:
                 by_turn.setdefault(d["turn"], []).append(d)
+                total += 1
+                if d.get("cached") is not None:
+                    avail += 1
         if by_turn:
-            print(f"  {'轮次':>4}{'缓存命中':>10}{'prompt_tokens':>16}")
-            for t in sorted(by_turn):
-                ds = by_turn[t]
-                hit = sum(1 for d in ds if d["cached"]) / len(ds) * 100
-                pt = sum(d["prompt_tokens"] for d in ds) / len(ds)
-                print(f"  {t:>4}{hit:>9.0f}%{pt:>16.0f}")
-            print("  第 0 轮命中率应为 0；之后逐轮上升说明会话内前缀复用生效，"
-                  "一直为 0 说明缓存没起作用。")
+            if not avail:
+                print("  缓存字段：端点未回填 prompt_tokens_details.cached_tokens，"
+                      "本项无法观察缓存命中（不等于缓存没生效）")
+            else:
+                print(f"  缓存字段：{avail}/{total} 轮有回填")
+                print(f"  {'轮次':>4}{'缓存命中':>10}{'prompt_tokens':>16}")
+                for t in sorted(by_turn):
+                    ds = [d for d in by_turn[t] if d.get("cached") is not None]
+                    if not ds:
+                        continue
+                    hit = sum(1 for d in ds if d["cached"]) / len(ds) * 100
+                    pt = sum(d["prompt_tokens"] for d in ds) / len(ds)
+                    print(f"  {t:>4}{hit:>9.0f}%{pt:>16.0f}")
 
     if args.detail:
         for s in summaries:
@@ -662,6 +701,8 @@ def main(argv=None):
     b.add_argument("--per-cell", type=int, default=14, help="longbench 每格上限")
     b.add_argument("--ruler-repeat", type=int, default=1,
                    help="ruler 每格重复次数；出曲线建议 4")
+    b.add_argument("--mt-lengths", default=None,
+                   help="多轮的长度档（token，逗号分隔），默认 2048,8192,32768")
     b.add_argument("--exemplars", type=int, default=5, help="mmlu 每类 few-shot 条数")
     b.add_argument("--fresh", action="store_true")
     b.set_defaults(fn=cmd_build)
