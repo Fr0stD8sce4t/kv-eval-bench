@@ -1,10 +1,11 @@
 cff-version: 1.2.0
 message: "如果使用本基准，请按以下格式引用。"
-title: "CapBench: A Five-Task Capability Benchmark for Inference-Side Validation"
+title: "CapBench: A Regression Benchmark for Inference-Side Optimizations"
 version: "2.5.0"
 date-released: "2026-11-25"
 license: MIT
 type: software
+repository-code: "https://github.com/IIC-SIG-MLsys/capbench"
 authors:
   - name: "CapBench contributors"
 keywords:

@@ -309,9 +309,9 @@ seed 新建，`randrange` 退化成 `floor(u·n)`，只覆盖每格前 `per_cell
 
 ```bibtex
 @misc{capbench2026,
-  title={CapBench: A Four-Task Capability Benchmark with Official Scoring Protocols},
+  title={CapBench: A Regression Benchmark for Inference-Side Optimizations},
   year={2026},
-  note={\url{https://github.com/<org>/capbench}}
+  note={\url{https://github.com/IIC-SIG-MLsys/capbench}}
 }
 ```
 
